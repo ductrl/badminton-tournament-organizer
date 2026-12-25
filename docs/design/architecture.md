@@ -48,11 +48,11 @@ Frontend routing (React Router versus TanStack Router) remains open. TanStack Ta
 
 | Component | Responsibility |
 | --- | --- |
-| Web client | Organizer forms and dashboards; public brackets and scores; local UI and server-state cache. No authoritative scoring or access-control decisions. |
+| Web client | Organizer forms and dashboards; public brackets and scores; local UI and server-state cache. Display brackets grouped by division with fixed winner/loser source labels, explicit pending/bye/no-contest states and per-division champions. No authoritative routing, scoring or access-control decisions. |
 | Routes and middleware | HTTP routing, trusted session extraction, request validation and cross-cutting request controls. |
 | Controllers | Translate accepted HTTP requests into service calls and serialize results or safe errors. |
 | Domain services | Enforce domain and resource-level permissions, coordinate workflows and execute transactions. |
-| Tournament engine | Pure draw generation, seeding, bye resolution, score validation and match progression logic. No dependency on Express, Prisma or network I/O. |
+| Tournament engine | Pure format-specific graph generation, seeding, round-based winner/loser routing, recursive bye/no-contest resolution, score validation and per-bracket/event completion logic. **No dependency on Express, Prisma or network I/O**. |
 | Persistence | Prisma queries, migrations and PostgreSQL constraints. Use focused repository functions where they add value rather than wrapping every CRUD operation. |
 | Shared contracts | Platform-independent DTOs, schemas and types; no database client, server credentials or auth secrets. |
 
@@ -60,13 +60,33 @@ Group backend modules by feature (identity/membership, tournaments/events, parti
 
 **Dependency direction:** routes/middleware → controllers → services → persistence. Services also invoke the pure engine. The engine must not depend on any outer application layer.
 
+### Bracket engine strategy
+
+```mermaid
+flowchart TD
+    S[Domain service] --> G[Select format generator]
+    G --> SE[Single elimination generator]
+    G --> DF[Drop Flight generator]
+    SE --> V[Validate immutable event graph]
+    DF --> V
+    V --> R[Shared outcome propagation engine]
+    S -->|Accepted result or correction| R
+    R --> O[State changes + affected brackets]
+    O --> S
+    S --> P[Persist one transaction]
+```
+
+The two generators produce the same graph model with immutable ENTRY/BYE/WINNER_OF_MATCH/LOSER_OF_MATCH slot sources. Drop Flight builds all four linked brackets from the event registration pool before publication; subsequent advancement resolves slots, not structural edits. The shared engine consumes a graph snapshot, propagates outcome resolutions in topological order and returns a deterministic change set without I/O. A result may affect both winner and loser branches across brackets; BYE creates only a winner and NO_CONTEST neither. Services own authorization, locks, persistence, auditing and version conflict handling. Do not implement Drop Flight by counting wins/losses or creating new brackets asynchronously upon a result.
+
+See [bracket-engine.md](bracket-engine.md) for the exact routing template, generation rules and acceptance cases.
+
 ## 5. Key runtime decisions
 
 - **Authentication and authorization:** Use Better Auth sessions; enforce tournament-specific membership and role checks in the application. Session presence alone does not grant access to a tournament.
-- **Consistency:** Coordinate writes to the same tournament using the common transaction/locking strategy specified in the backend design. Persist match outcomes and related state changes together; reject stale updates. PostgreSQL constraints provide an additional integrity boundary.
+- **Consistency:** Coordinate writes to the same tournament using the common transaction/locking strategy specified in the backend design. Persist match outcomes, both downstream paths, recursively resolved BYE/NO_CONTEST matches, champions, versions and derived statuses together; reject stale updates. PostgreSQL constraints provide an additional integrity boundary.
 - **Public refresh:** Use HTTP polling through TanStack Query initially (proposed interval: 10–15 seconds), avoiding WebSockets/SSE until justified. Refresh organizer queries after successful mutations.
 - **Error handling and observability:** Centralize safe HTTP error mapping, structured logs and request correlation. Never disclose secrets or internal errors to clients.
-- **Testing boundaries:** Test the pure engine independently, exercise backend workflows with isolated PostgreSQL databases and verify core journeys through the browser.
+- **Testing boundaries:** Test each pure generator, the shared propagation engine (including both branch routes, byes, empty/singleton brackets and order independence) independently, exercise backend workflows with isolated PostgreSQL databases and verify core journeys through the browser.
 
 ## 6. Repository and deployment topology (proposed)
 
@@ -93,7 +113,8 @@ Hosting, email delivery provider, build tooling/workspace manager, backup/recove
 - PRD and SRS: product scope and observable behavior.
 - Database design: models, relationships, constraints and migrations.
 - API/backend design: contracts, data projections and transactional use cases.
-- Business logic and security design: detailed domain rules and threat controls.
+- [Bracket engine design](bracket-engine.md): format generators, immutable graph, round-based bye qualification, propagation and acceptance cases.
+- Business logic and security design: other detailed domain rules and threat controls.
 - Testing strategy and roadmap: verification and implementation milestones.
 
 This document defines system structure and boundaries, not implementation files or a deployed architecture.
