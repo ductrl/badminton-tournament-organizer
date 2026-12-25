@@ -24,8 +24,8 @@ This document defines observable system behavior.
 | FR-06 | Allow organizers to create and edit tournament names, descriptions, venues, dates and time zones, rejecting invalid date ranges. |
 | FR-07 | Support the tournament lifecycle: Draft → Published → In Progress → Completed. Require at least one published event before publishing a tournament. Derive progression and completion from competitive match activity and completion of all configured events. |
 | FR-08 | Allow the owner to archive tournaments outside active play and restore archived tournaments. Archived tournaments shall be read-only and hidden publicly until restored; **permanent deletion is excluded**. |
-| FR-09 | Allow organizers to configure multiple events with custom names and divisions, singles or doubles entries, optional entry limits and scoring rules (best-of, target points, winning margin and optional point cap). Reject unimplemented competition formats. |
-| FR-10 | Permit structural event changes before draw publication only. Invalidate any unpublished draw affected by changes; freeze entries, seeds and scoring once the draw is published. |
+| FR-09 | Allow organizers to configure multiple events with custom names and divisions, singles or doubles entries, optional entry limits and scoring rules (best-of, target points, winning margin and optional point cap). Support SINGLE_ELIMINATION and DROP_FLIGHT; reject unimplemented competition formats. Drop Flight has A/B/C/D bracket keys with customizable display names and one shared event registration pool. |
+| FR-10 | Permit structural event changes before draw publication only. Invalidate any unpublished draw affected by changes; freeze entries, seeds, scoring, format, bracket labels and immutable slot sources once the entire draw is published; continue resolving slot assignments and results. |
 
 ### Participants and registration
 
@@ -40,20 +40,30 @@ This document defines observable system behavior.
 
 | ID | The system shall... |
 | --- | --- |
-| FR-15 | Generate a valid single-elimination draw from at least two active entries, respecting assigned seeds, randomizing unseeded placements and allocating byes as required. |
-| FR-16 | Allow organizers to preview, regenerate and explicitly publish the latest valid draft draw; preserve the published placements thereafter. |
-| FR-17 | Distinguish a match awaiting upstream results from a playable match and a bye. Automatically advance a bye without game scores or court assignment. |
+| FR-15 | Generate a valid single-elimination draw from at least two active entries or a four-division Drop Flight draw from at least four active entries, respecting assigned seeds, randomizing unseeded placements and allocating byes as required. |
+| FR-16 | Allow organizers to preview, regenerate and explicitly publish the latest valid draft draw; preserve the published topology, seed placements and source references thereafter. Publish all linked divisions together. |
+| FR-17 | Distinguish a match awaiting upstream results from a playable match and a bye. Automatically advance a bye along the winner path without game scores, court assignment or a recorded played win. Do not create a loser; only a definitively empty slot can create a bye. |
 | FR-18 | Allow organizers to record ordered final game scores for a playable match, without requiring a separate match-start action. Validate results against the published scoring configuration and determine the winner from valid scores. |
-| FR-19 | Support valid walkovers without game scores. Reject invalid, incomplete, conflicting or duplicate match submissions without changing tournament state. |
-| FR-20 | Advance the winner into the correct downstream match, update readiness and lifecycle states, and determine the event champion when the final is complete. |
+| FR-19 | Support valid walkovers without game scores. Advance the winner and only route an eligible losing entry; a withdrawn/ineligible losing entry does not advance to a lower division. Reject invalid, incomplete, conflicting or duplicate match submissions without changing tournament state. |
+| FR-20 | Advance the winner and any eligible loser along the fixed downstream paths, update readiness and lifecycle states, and determine each division champion or empty outcome; complete an event when all its brackets and terminal outcomes are resolved. |
 
 ### Public tournament experience
 
 | ID | The system shall... |
 | --- | --- |
 | FR-21 | Provide each published tournament with a stable shareable URL accessible without an account. Public views shall expose only published, nonarchived tournaments and published events. |
-| FR-22 | Display tournament information, event draws, competitor names, match statuses, game scores and final winners. Display court information once the P1 court feature is available. |
+| FR-22 | Display tournament information, event draws, competitor names, match statuses, game scores and final winners. Show every published division, pending winner/loser source descriptions, and explicit BYE/NO_CONTEST states; distinguish bye advances from played wins. Display court information once the P1 court feature is available. |
 | FR-23 | Refresh public tournament information automatically when viewed, without requiring visitors to manually reload the page. |
+
+### Drop Flight qualification (P0)
+
+| ID | The system shall... |
+| --- | --- |
+| FR-30 | Register all Drop Flight entries into A initially; send A round 1 losers to C, A round 2 losers to B, and C round 1 losers to D. Winners advance in their current bracket. All subsequent losses eliminate the entry. |
+| FR-31 | Apply round-based qualification: a bye counts as advancement for the relevant round but not as an actual match won. An A round 1 bye followed by an A round 2 loss sends the entry to B, not C. A bye in C produces no D entrant. |
+| FR-32 | Generate the complete linked draw including lower divisions before publication; preserve every slot source after publishing. Show potential opponent sources while entry identities are pending. Never create a phantom participant, re-seed or redraw lower divisions after scores are entered. |
+| FR-33 | Distinguish PENDING, RESOLVED_ENTRY and RESOLVED_EMPTY slots; wait for pending feeders; auto-resolve one occupied/one empty as BYE and two empty as structural NO_CONTEST. Neither is manually scored or starts competitive play. Cascade results until no further automatic resolutions exist. |
+| FR-34 | Preview potential division sizes before publication and warn when fewer than two entries are expected in any division continuation field (A/C after qualification, B/D at opening). Require acknowledgement of those warnings to publish. An empty division has no champion; a singleton resolves without a fabricated match. |
 
 ## 2. Functional requirements - Collegiate pilot (P1)
 
@@ -62,7 +72,7 @@ This document defines observable system behavior.
 | FR-24 | Allow organizers to configure courts, view ready matches and track active court assignments. |
 | FR-25 | Allow assignment of an eligible match to an available court. Prevent overlapping court assignments and simultaneous active matches involving the same participant, including across events. |
 | FR-26 | Release the assigned court when a match completes or when an authorized organizer changes its assignment. |
-| FR-27 | Allow authorized score corrections with a mandatory reason, only before affected downstream competitive matches have started. Recalculate affected results and derived states without rewriting played matches. |
+| FR-27 | Allow authorized score corrections with a mandatory reason, only before affected downstream competitive matches have started. Recalculate affected results and derived states on both winner and loser paths, including across divisions and champion outcomes, without rewriting played matches. |
 | FR-28 | Provide authorized organizers with audit history for administrative changes and result corrections, identifying the actor, time, action and relevant before/after values. |
 | FR-29 | Allow bulk participant import from CSV, reporting invalid rows and respecting registration constraints; do not assume identical names identify the same person. |
 
@@ -82,12 +92,12 @@ This document defines observable system behavior.
 ## 4. Proposed operating limits and unresolved requirements
 
 - Current backend design proposes up to 128 active entries per event, consecutive seeds starting at 1, best-of 1/3/5 games, and public refresh every 10–15 seconds. These limits are provisional, not permanent product restrictions.
-- Confirm exact seed and bye placement rules in the business-logic specification.
-- Confirm policy for retirements, double withdrawals, no-contests and unpublishing draws before the collegiate pilot. These are not implicitly supported by the MVP.
+- Round-based bye qualification is decided; finalize exact seed positioning and deterministic feeder placement in the [bracket engine design](../design/bracket-engine.md) before implementation.
+- Confirm policy for retirements, administrative withdrawals after publication (including double withdrawals) and unpublishing draws before the collegiate pilot. Engine-generated structural NO_CONTEST (two resolved-empty slots) is already defined; it does not implement administrative double withdrawal.
 - Establish measurable performance, availability and recovery targets before deployment; expected concurrency and workloads have not yet been agreed.
 
 ## 5. Related documentation
 
 - The PRD owns product goals and scope; the database and API/backend designs specify implementation
-- Detailed algorithms and scoring legality, endpoint contracts, security mechanisms and test cases belong in the corresponding technical documents
+- Detailed draw algorithms and progression cases belong in the [bracket engine design](../design/bracket-engine.md); scoring legality, endpoint contracts, security mechanisms and test cases belong in the corresponding technical documents
 - Requirement IDs here should be referenced by those documents and acceptance tests.

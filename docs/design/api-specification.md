@@ -58,7 +58,7 @@ Invitation acceptance requires a matching verified email and valid unused invita
 | Method | Path | Request / query | Returns |
 | --- | --- | --- | --- |
 | GET | T/events | — | Events |
-| POST | T/events | name, division?, entryType, format?, maxEntries?, scoring? | Event |
+| POST | T/events | name, division?, entryType, format?, divisionLabels?, maxEntries?, scoring? | Event |
 | GET | E | — | Event |
 | PATCH | E | Editable event fields; complete scoring object if changed | Event |
 | DELETE | E | — | 204 (unpublished only) |
@@ -74,7 +74,9 @@ Invitation acceptance requires a matching verified email and valid unused invita
 | DELETE | E/entries/:entryId | — | 204 (prepublication only) |
 | POST | E/entries/:entryId/withdraw | reason | Entry + affected matches + statuses |
 
-Structural event and entry writes are restricted by publication state. Submit all active entries when replacing seed assignments; use null for unseeded entries.
+Supported format values: SINGLE_ELIMINATION (default) and DROP_FLIGHT. For DROP_FLIGHT, optional divisionLabels is an object keyed by A/B/C/D (defaults to these exact display names); keys and routing are not user-editable. The optional event-level division field is only a descriptive event label. Labels, format, scoring and entry changes invalidate the draft; all are locked after publication.
+
+Structural event and entry writes are restricted by publication state. Administrative withdrawal after publication requires a separate policy before the pilot; do not treat a withdrawal as an implicit structural bye or mutate a published graph. Submit all active entries when replacing seed assignments; use null for unseeded entries.
 
 ### Draw and match management (FR-15-20)
 
@@ -82,15 +84,23 @@ Structural event and entry writes are restricted by publication state. Submit al
 | --- | --- | --- | --- |
 | GET | E/draw | — | Draw |
 | POST | E/draw | — | Draw |
-| POST | E/draw/publish | expectedDrawVersion | Draw |
-| GET | T/matches | eventId?, status?, pagination | Matches |
+| POST | E/draw/publish | expectedDrawVersion, acknowledgeWarnings? | Draw |
+| GET | T/matches | eventId?, bracketId?, status?, pagination | Matches |
 | GET | M | — | Match |
 | POST | M/start | expectedVersion; courtId? (P1) | Match update |
-| PUT | M/result | expectedVersion, resultType, games or walkover details | Match update |
+| PUT | M/result | expectedVersion, resultType (PLAYED or WALKOVER), games or walkover details | Match update |
 
-A draw includes its version, rounds and matches. A match includes its resolved or pending slots, status, scores, winner and version. Match updates include the updated match, affected downstream matches, event/tournament statuses and any released court.
+A Draw includes drawVersion, format, publication state, warnings and an array of Bracket objects (MAIN for single elimination; A/B/C/D for Drop Flight), each with id, key, displayName, rounds/matches, expected continuation entry count, status, champion slot resolution and nullable champion entry. A Bracket with no matches is valid. All brackets are generated and published together under a single event drawVersion, never individually published or regenerated after results.
 
-The server handles byes automatically. For a walkover, provide the eligible winnerEntryId and reason, without games. A played result must omit winnerEntryId. Stale draw or match versions return 409.
+A Match includes id, bracketId, bracketKey, roundNumber, stable label, two slots, status, resultType (nullable until complete), games, nullable winnerEntryId/loserEntryId and version. Each Slot includes side, sourceType (ENTRY/BYE/WINNER_OF_MATCH/LOSER_OF_MATCH), sourceMatchId (where applicable), sourceLabel (e.g. “Loser of A-M3”), resolution (PENDING/RESOLVED_ENTRY/RESOLVED_EMPTY), and entry summary or null. A null entry is not enough to infer a bye. Public bracket DTOs expose the same graph and safe display fields, never private identities/metadata.
+
+A Match update includes the updated match, recursively affected downstream matches on both paths, affected bracket champions/statuses, event/tournament statuses and any released court. Return all changed match versions so organizers can invalidate stale caches. The entire mutation is atomic.
+
+Draw preview reports potential division sizes and warnings for expected continuation fields with zero or one entrant. The publish request must set acknowledgeWarnings=true when such warnings are present on the supplied drawVersion; otherwise report 422 DRAW_WARNINGS_UNACKNOWLEDGED. Drop Flight generation requires at least four active entries; single elimination requires at least two.
+
+The server resolves BYE and structural NO_CONTEST automatically; these values are output-only and rejected on result/correction requests. BYE has a winnerEntryId and no loserEntryId; its winning entry follows the round's winner route, while any loser destination resolves empty. NO_CONTEST has neither winner nor loser. Neither has games, court assignment or a played victory. A WALKOVER requires the eligible winnerEntryId and reason, with no games; the other entry is the losing entry and only feeds a lower bracket if still eligible. A PLAYED result must omit winnerEntryId and loserEntryId; the server derives both. Stale draw or match versions return 409. Corrections must not change the published topology or invalidate any started/played match downstream of either outcome.
+
+See [bracket-engine.md](bracket-engine.md) for routing and auto-resolution conditions.
 
 ### Public views (FR-21-23)
 
@@ -101,7 +111,7 @@ The server handles byes automatically. For a walkover, provide the eligible winn
 | GET | P/events/:eid/bracket | Published draw |
 | GET | P/events/:eid/matches | Published matches |
 
-Public matches omit administrative metadata. The frontend polls these read endpoints for updates.
+Public matches omit administrative metadata. The bracket endpoint returns every division immediately after event publication, even before the relevant predecessor results exist; distinguish pending source labels from BYE and NO_CONTEST. No lower-division regeneration endpoint is required. The frontend polls these read endpoints for updates.
 
 ## 3. Collegiate pilot endpoints (P1)
 
@@ -153,7 +163,50 @@ CSV import is P1; its upload/preview contract is deferred until the import workf
 }
 ```
 
-The server derives the winner and advances the bracket atomically.
+The server derives winner and loser and advances the appropriate paths atomically.
+
+**Create a Drop Flight event — POST T/events**
+
+```json
+{
+  "name": "Men's Singles",
+  "entryType": "SINGLES",
+  "format": "DROP_FLIGHT",
+  "divisionLabels": {
+    "A": "A",
+    "B": "B",
+    "C": "C",
+    "D": "D"
+  }
+}
+```
+
+**Example of an unresolved lower-bracket slot (response fragment)**
+
+```json
+{
+  "side": "A",
+  "sourceType": "LOSER_OF_MATCH",
+  "sourceMatchId": "match-a-3",
+  "sourceLabel": "Loser of A-M3",
+  "resolution": "PENDING",
+  "entry": null
+}
+```
+
+An automatically resolved bye (response fragment, never a submission):
+
+```json
+{
+  "status": "COMPLETED",
+  "resultType": "BYE",
+  "winnerEntryId": "entry-001",
+  "loserEntryId": null,
+  "games": []
+}
+```
+
+If this is A round 1, the entry advances to A round 2; it contributes no entry to C. If that entrant loses A round 2, they go to B under the round-based policy.
 
 ## 5. Error responses
 
@@ -179,5 +232,7 @@ All application errors use a consistent, safe envelope:
 | 422 | Semantically invalid input, scores or unsupported format |
 | 429 | Rate limit exceeded |
 | 500 / 503 | Unexpected failure / temporary unavailability |
+
+Bracket-related errors include INSUFFICIENT_ENTRIES (422), UNSUPPORTED_FORMAT (422), DRAW_WARNINGS_UNACKNOWLEDGED (422), STALE_DRAW_VERSION (409), STALE_MATCH_VERSION (409), DRAW_ALREADY_PUBLISHED (409), MATCH_NOT_READY (409), INVALID_RESULT_TYPE (422), and DOWNSTREAM_MATCH_STARTED (409). These are proposed contract codes, not implemented routes.
 
 Use stable machine-readable error codes; never return raw database errors or sensitive details. Optional safe error details may be returned where useful.
