@@ -15,9 +15,9 @@ Thus, this is a centralized web application that enables collegiate clubs to org
 
 | Priority | Capabilities |
 | --- | --- |
-| P0 - MVP | Organizer accounts and collaboration; tournament creation, editing, publication and completion; custom singles and doubles events and divisions; manual participant registration; single-elimination and round-based A/B/C/D Drop Flight draws with manual seeding, randomized unseeded placement and automatic byes; configurable scoring, manual result entry and automatic winner/eligible-loser progression; shareable, mobile-friendly public brackets and results. |
-| P1 - Collegiate pilot | Manual court assignment and occupancy tracking; overlapping-player conflict prevention; controlled result corrections and audit history; CSV participant import. |
-| P2 - Future | Round robin; group stage plus knockout; first-played-match consolation and arbitrary division routing; automated court scheduling; real-time push updates. |
+| P0 - MVP | Organizer accounts and collaboration; tournament creation, editing, publication and completion with organizing club and venue; custom singles and doubles events and divisions; manual participant registration; single-elimination and round-based A/B/C/D Drop Flight draws with manual seeding, randomized unseeded placement and automatic byes; configurable scoring, manual result entry and automatic winner/eligible-loser progression; dynamic manual court assignment, cross-event participant conflict prevention, prioritized ready queue and tournament-day match board; shareable, mobile-friendly public brackets, court information and results. |
+| P1 - Collegiate pilot | Configurable minimum rest intervals; controlled result corrections and audit history; CSV participant import. |
+| P2 - Future | Round robin; group stage plus knockout; first-played-match consolation and arbitrary division routing; manual pre-publication placement editing; advanced bracket navigation; fixed match timetables and automated court assignment/scheduling; real-time push updates. |
 
 **Out of scope:** Player accounts and self-registration, referee interfaces, player-submitted scores, online payments, rankings and social features.
 
@@ -28,9 +28,9 @@ Thus, this is a centralized web application that enables collegiate clubs to org
 - Byes advance the entrant without recording a played win, and cannot create a loser for a lower division. Organizers see warnings when a drop-flight division will have fewer than two potential continuation entrants.
 - Authorized organizers can collaborate without unauthorized changes or conflicting results corrupting the tournament.
 - Players and spectators can find published draws and current results on mobile without logging in.
-- A collegiate pilot can run matches using court assignments and conflict detection, reducing manual coordination.
+- Organizers can run a tournament using a prioritized ready queue, dynamic court assignments, conflict detection and quick result entry from the board, court or bracket, without separate scheduling spreadsheets.
 
 ## 5. Documentation boundaries
 
-- Detailed system behavior and acceptance rules belong in the SRS. The [bracket engine design](../design/bracket-engine.md) owns the exact round-based routes and automatic resolution rules.
+- Detailed system behavior and acceptance rules belong in the SRS; the [match operations design](../design/match-operations.md) owns queue and court rules. The [bracket engine design](../design/bracket-engine.md) owns the exact round-based routes and automatic resolution rules.
 - Technical architecture, database models, algorithms, API contracts, security controls, testing and implementation milestones belong in their respective documents.
