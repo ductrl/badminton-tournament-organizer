@@ -1,6 +1,6 @@
 # Bracket Engine Design
 
-This is the authoritative MVP business-logic specification for seeded single elimination and round-based four-division Drop Flight. It implements SRS FR-09, FR-10, FR-14–20, FR-22, FR-27, FR-30–34 and NFR-03. The engine is a **pure TypeScript module**; the application service persists its outputs atomically.
+This is the authoritative MVP business-logic specification for seeded single elimination and round-based four-division Drop Flight. It implements SRS FR-09, FR-10, FR-14–20, FR-22, FR-27, FR-30–34 and NFR-03. The engine is a pure TypeScript module; the application service persists its outputs atomically.
 
 ## 1. Formats and terminology
 
@@ -94,7 +94,7 @@ Wait until both slot resolutions are terminal (RESOLVED_ENTRY or RESOLVED_EMPTY)
 | Slots | Server action |
 | --- | --- |
 | Either PENDING | WAITING; no court or result accepted. |
-| Two distinct eligible entries | READY (until explicitly started or scored). |
+| Two distinct eligible entries | READY (until assigned to a court and started atomically, or directly scored). |
 | One entry + one empty | COMPLETED, resultType BYE, winnerEntryId = known entry, loserEntryId = null; no games/court. |
 | Two empty slots | COMPLETED, resultType NO_CONTEST, winnerEntryId and loserEntryId null; no games/court. |
 
@@ -104,9 +104,9 @@ BYE and structural NO_CONTEST are engine-only result types, never organizer/clie
 
 ## 6. Atomic progression and corrections
 
-1. Service acquires the tournament lock, verifies membership, event publication, match eligibility and expected version; validates the result and derives the played winner.
+1. Service acquires the tournament lock, verifies membership, event publication, match eligibility and expected version; validates the result and derives the played winner. The [match operations design](match-operations.md) owns court availability, cross-event conflicts and queue rules; these remain outside the pure bracket engine.
 2. Engine consumes a graph snapshot plus the accepted outcome. It emits changes to the match, both downstream paths, all transitively affected matches, terminal champion slots and bracket/event status. Process a deterministic topological work queue until no additional automatic resolutions are possible.
-3. The service persists the result, ordered games, slot/derived result changes, versions, any court release and audit in the same transaction. No partially updated bracket is observable. Reapplying an already-resolved outcome cannot create duplicate feeds; a duplicate client result is rejected.
+3. The service persists the result, ordered games, slot/derived result changes, versions, any court release, readiness/participant activity timestamps and audit in the same transaction. No partially updated bracket is observable. Reapplying an already-resolved outcome cannot create duplicate feeds; a duplicate client result is rejected.
 4. Brackets complete when all their matches and champion slots are terminal, including empty/singleton cases; the event completes only after every included bracket is terminal. Publish first; auto-resolution while drafting must not start or complete the externally visible event/tournament lifecycle. Mark auto-resolved matches/terminal slots in the private draft preview only until publication. The tournament completes when all configured events complete under the SRS lifecycle.
 
 P1 correction: identify transitive dependents of both outgoing paths (including cross-division matches and champions). Reject a correction that would invalidate any downstream competitive match already started or completed. Recompute affected slot resolutions, derived BYE/NO_CONTEST results, ready/waiting states and champions from the original immutable sources. Never rewrite started/played matches or manually correct automatic results. Require expectedVersion and audit reason; persist everything under the same transaction. Unaffected results remain unchanged. The graph topology and seeds never change.
